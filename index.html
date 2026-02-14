@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Messenger</title>
+<style>
+body{margin:0;background:#000;color:#fff;font-family:-apple-system;}
+.hidden{display:none}
+.screen{height:100vh;display:flex;justify-content:center;align-items:center}
+.card{background:#111;padding:30px;border-radius:20px;width:320px;display:flex;flex-direction:column;gap:10px}
+input{padding:10px;border-radius:12px;border:none;background:#1c1c1e;color:#fff}
+button{padding:10px;border:none;border-radius:12px;background:#0a84ff;color:#fff;cursor:pointer}
+.app{display:flex;height:100vh}
+.sidebar{width:30%;background:#000;border-right:1px solid #222;display:flex;flex-direction:column}
+.chat{flex:1;display:flex;flex-direction:column}
+.messages{flex:1;padding:10px;overflow:auto}
+.message{padding:8px 12px;border-radius:16px;margin:5px 0;max-width:60%}
+.sent{background:#0a84ff;align-self:flex-end}
+.received{background:#1c1c1e}
+</style>
+</head>
+<body>
+
+<!-- LOGIN -->
+<div id="loginScreen" class="screen">
+<div class="card">
+<h3>Вход / Регистрация</h3>
+<input id="email" placeholder="Email">
+<input id="password" type="password" placeholder="Пароль">
+<input id="username" placeholder="Username (для регистрации)">
+<button id="registerBtn">Регистрация</button>
+<button id="loginBtn">Войти</button>
+<div id="loginMsg"></div>
+</div>
+</div>
+
+<!-- VERIFY -->
+<div id="verifyScreen" class="screen hidden">
+<div class="card">
+<h3>Подтвердите Email</h3>
+<p>Проверь почту и нажми кнопку ниже</p>
+<button id="checkVerify">Я подтвердил</button>
+</div>
+</div>
+
+<!-- APP -->
+<div id="appScreen" class="app hidden">
+
+<div class="sidebar">
+<input id="search" placeholder="Поиск username">
+<div id="users"></div>
+</div>
+
+<div class="chat">
+<div id="chatTitle" style="padding:10px;border-bottom:1px solid #222">Выберите чат</div>
+<div id="messages" class="messages"></div>
+<div style="display:flex;padding:10px;border-top:1px solid #222">
+<input id="messageInput" placeholder="Сообщение..." style="flex:1">
+<button id="sendBtn">➤</button>
+</div>
+</div>
+
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import { getFirestore, doc, setDoc, getDocs, getDoc, collection, addDoc, query, where, onSnapshot, orderBy, updateDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+const firebaseConfig = {
+apiKey: "AIzaSyAMIV2It2dIMtgeSu6aY5cprvpSrprxmqA",
+authDomain: "russian-clan.firebaseapp.com",
+projectId: "russian-clan",
+storageBucket: "russian-clan.firebasestorage.app",
+messagingSenderId: "605317647819",
+appId: "1:605317647819:web:faf4bb4e36b10484e8fa4e"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+let currentUser=null;
+let currentChat=null;
+
+/* REGISTER */
+registerBtn.onclick = async ()=>{
+try{
+const emailVal=email.value;
+const passVal=password.value;
+const usernameVal=username.value;
+
+const usernameCheck=query(collection(db,"users"),where("username","==",usernameVal));
+const snap=await getDocs(usernameCheck);
+if(!snap.empty){ loginMsg.innerText="Username занят"; return; }
+
+const userCred=await createUserWithEmailAndPassword(auth,emailVal,passVal);
+await sendEmailVerification(userCred.user);
+
+await setDoc(doc(db,"users",userCred.user.uid),{
+username:usernameVal,
+online:false
+});
+
+loginScreen.classList.add("hidden");
+verifyScreen.classList.remove("hidden");
+}catch(e){loginMsg.innerText=e.message;}
+};
+
+/* LOGIN */
+loginBtn.onclick = async ()=>{
+try{
+await signInWithEmailAndPassword(auth,email.value,password.value);
+}catch(e){loginMsg.innerText=e.message;}
+};
+
+/* CHECK VERIFY */
+checkVerify.onclick = async ()=>{
+await auth.currentUser.reload();
+if(auth.currentUser.emailVerified){
+startApp(auth.currentUser);
+}else{
+alert("Email не подтверждён");
+}
+};
+
+onAuthStateChanged(auth,user=>{
+if(user){
+if(user.emailVerified){
+startApp(user);
+}else{
+loginScreen.classList.add("hidden");
+verifyScreen.classList.remove("hidden");
+}
+}
+});
+
+async function startApp(user){
+currentUser=user;
+verifyScreen.classList.add("hidden");
+loginScreen.classList.add("hidden");
+appScreen.classList.remove("hidden");
+await updateDoc(doc(db,"users",user.uid),{online:true});
+}
+
+/* SEARCH */
+search.oninput=async ()=>{
+const q=query(collection(db,"users"),where("username",">=",search.value));
+const snap=await getDocs(q);
+users.innerHTML="";
+snap.forEach(docu=>{
+if(docu.id===currentUser.uid)return;
+const div=document.createElement("div");
+div.innerText=docu.data().username;
+div.onclick=()=>openChat(docu.id,docu.data().username);
+users.appendChild(div);
+});
+};
+
+function chatId(a,b){return a<b?a+"_"+b:b+"_"+a;}
+
+function openChat(uid,name){
+currentChat=uid;
+chatTitle.innerText=name;
+const cid=chatId(currentUser.uid,uid);
+
+onSnapshot(query(collection(db,"chats",cid,"messages"),orderBy("createdAt")),snap=>{
+messages.innerHTML="";
+snap.forEach(d=>{
+const m=d.data();
+const div=document.createElement("div");
+div.className="message "+(m.sender===currentUser.uid?"sent":"received");
+div.innerText=m.text;
+messages.appendChild(div);
+});
+});
+}
+
+sendBtn.onclick=async ()=>{
+if(!currentChat)return;
+const cid=chatId(currentUser.uid,currentChat);
+await addDoc(collection(db,"chats",cid,"messages"),{
+text:messageInput.value,
+sender:currentUser.uid,
+createdAt:new Date()
+});
+messageInput.value="";
+};
+</script>
+
+</body>
+</html>
